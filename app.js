@@ -1,3 +1,4 @@
+
 (() => {
   const EVENTS = [
     "Un big guy attiva il suo negatrait", "Doppio Uno", "Doppio sei", "Fallisci un blocco tre dadi sopra", "Tira un blocco tre dadi sotto", "Surfa un pezzo", "Cadi su un rush", "Finisci i reroll", "Vieni visto dall’arbitro durante un fallo", "Autosubisci una casualty", "Subisci blitz come evento kickoff", "Il meteo è uno degli estremi, Sweltering Heat o Blizzard", "Finisci i reroll prima del turno 4", "Tutti i KO dell’avversario rientrano", "Tutti i blocchi sulla linea di scrimmage possibili mandano a terra i pezzi avversari", "Fallisci un passaggio", "Usi l’apotecario ma il giocatore rimane nelle cas", "Touchback", "Blitz in gabbia fa cadere la palla al portatore avversario", "Due reroll in un turno", "Doppio teschio", "Fallisci dopo aver usato un reroll", "Fallisci un dodge", "Subisci cas al primo turno", "Hai rimosso 0 giocatori al tuo avversario alla fine di un drive", "Meta in un turno", "Fallisci un pick up", "La palla rimbalza in mano ad un tuo pezzo e la prende", "Rischia la pietra per aver fatto stalling", "Doppio Flash"
@@ -8,6 +9,7 @@
   const supabase = configured && window.supabase ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, { realtime: { params: { eventsPerSecond: 10 } } }) : null;
 
   let cards = [], reservations = [], marked = new Set(), currentCard = null, adminCode = "", channel = null;
+  let cardsLoaded = false;
 
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -46,13 +48,17 @@
     window.scrollTo({top:0,behavior:"smooth"});
   }
 
+  // Gestione dei link diretti alle cartelle condivise.
   function route(){
     const hash=location.hash.slice(1);
     const [raw]=hash.split("?");
+
     if(raw.startsWith("cartella=")){
+      if(!cardsLoaded)return;
       openCard(decodeURIComponent(raw.slice(8)));
       return;
     }
+
     navigate(["home","cartelle","eventi","organizzatore"].includes(raw)?raw:"home");
   }
 
@@ -66,6 +72,7 @@
       grid.innerHTML='<div class="notice">Non ci sono ancora cartelle. L’organizzatore deve generare una partita.</div>';
       return;
     }
+
     const term=$("card-search").value.trim();
     const list=cards.filter(c=>!term||String(c.card_number).includes(term));
 
@@ -73,6 +80,7 @@
       const ids=(c.events||[]).map(Number);
       const count=ids.filter(id=>marked.has(id)).length;
       const res=reservations.find(r=>String(r.card_id)===String(c.id));
+
       return `<article class="card-tile">
         <div class="tile-top">
           <span class="tile-number">CARTELLA #${c.card_number}</span>
@@ -91,7 +99,18 @@
       </article>`;
     }).join("")||'<div class="notice">Nessuna cartella corrisponde alla ricerca.</div>';
 
-    grid.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>location.hash="cartella="+encodeURIComponent(b.dataset.open));
+    // Il pulsante apre direttamente l'oggetto già caricato in memoria.
+    grid.querySelectorAll("[data-open]").forEach(b=>{
+      b.onclick=()=>{
+        const selectedCard=getCard(b.dataset.open);
+        if(selectedCard){
+          showCard(selectedCard);
+        }else{
+          toast("Cartella non trovata nell'elenco caricato. Ricarica la pagina.");
+        }
+      };
+    });
+
     grid.querySelectorAll("[data-share]").forEach(b=>b.onclick=()=>shareCard(b.dataset.share));
     grid.querySelectorAll("[data-reserve]").forEach(b=>b.onclick=()=>reserveCard(b.dataset.reserve));
   }
@@ -117,40 +136,13 @@
     }
   }
 
-  // APERTURA CARTELLA: se non è in memoria, la recupera direttamente da Supabase.
-  async function openCard(id){
-    const cardId=String(id||"").trim();
-    let card=getCard(cardId);
-
-    if(!card && supabase){
-      const {data,error}=await supabase
-        .from("nuffle_cards")
-        .select("id,card_number,events")
-        .eq("id",cardId)
-        .maybeSingle();
-
-      if(error){
-        console.error("Errore nel recupero della cartella:",error);
-        toast("Errore nel recupero della cartella. Riprova.");
-        return;
-      }
-
-      if(data){
-        card=data;
-        const index=cards.findIndex(c=>String(c.id)===cardId);
-        if(index>=0)cards[index]=data;
-        else cards.push(data);
-      }
-    }
-
-    if(!card){
-      location.hash="cartelle";
-      toast("Cartella non trovata. Aggiorna la pagina e riprova.");
-      return;
-    }
+  // Mostra la cartella selezionata.
+  function showCard(card){
+    if(!card)return;
 
     currentCard=card;
     navigate("mia-cartella");
+
     $("my-card-title").textContent="Cartella #"+card.card_number;
 
     const name=$("player-name").value.trim();
@@ -159,6 +151,18 @@
       :"Segna gli eventi quando si verificano in partita.";
 
     renderSingleCard();
+  }
+
+  // Apertura tramite ID, utilizzata anche dai link condivisi.
+  function openCard(id){
+    const card=getCard(id);
+
+    if(!card){
+      toast("Cartella non trovata nell'elenco caricato.");
+      return;
+    }
+
+    showCard(card);
   }
 
   function renderSingleCard(){
@@ -241,11 +245,16 @@
       cards=c.data||[];
       reservations=r.data||[];
       marked=new Set((m.data||[]).filter(x=>x.marked).map(x=>Number(x.event_id)));
+      cardsLoaded=true;
 
       setNotice("cards-status",cards.length?`${cards.length} cartelle disponibili · eventi sincronizzati in tempo reale.`:"Nessuna cartella generata: l'organizzatore deve avviare una partita.","success");
 
       refreshViews();
       subscribeRealtime();
+
+      // Se è stato aperto un link diretto, lo gestisce dopo il caricamento.
+      route();
+
     }catch(e){
       console.error(e);
       setNotice("cards-status","Errore Supabase. Controlla configurazione e schema SQL.","error");
@@ -264,18 +273,28 @@
   async function reloadCards(){
     if(!supabase)return;
     const {data,error}=await supabase.from("nuffle_cards").select("id,card_number,events").order("card_number");
+
     if(!error){
       cards=data||[];
-      if(currentCard&&!getCard(currentCard.id)){
-        currentCard=null;
-        location.hash="cartelle";
+      cardsLoaded=true;
+
+      if(currentCard){
+        const updatedCard=getCard(currentCard.id);
+        if(updatedCard){
+          currentCard=updatedCard;
+        }else{
+          currentCard=null;
+          location.hash="cartelle";
+        }
       }
+
       refreshViews();
     }
   }
 
   function subscribeRealtime(){
     if(channel)supabase.removeChannel(channel);
+
     channel=supabase.channel("nuffle-variable-game")
       .on("postgres_changes",{event:"*",schema:"public",table:"nuffle_event_marks"},p=>{
         const row=p.new?.event_id?p.new:p.old;
@@ -295,10 +314,12 @@
     if(!el)return;
     const all=cards.reduce((s,c)=>s+(c.events||[]).filter(id=>marked.has(Number(id))).length,0);
     const e=cards[0]?.events?.length||0;
+
     el.innerHTML=`<div class="stat"><b>${cards.length}</b><span>CARTELLE</span></div>
       <div class="stat"><b>${e||"—"}</b><span>EVENTI PER CARTELLA</span></div>
       <div class="stat"><b>${marked.size}/30</b><span>EVENTI SEGNATI</span></div>
       <div class="stat"><b>${all}</b><span>SPUNTE SULLE CARTELLE</span></div>`;
+
     renderAdminReservations();
   }
 
@@ -306,6 +327,7 @@
     const tools=$("admin-tools");
     if(!tools)return;
     let panel=$("admin-reservations");
+
     if(!panel){
       panel=document.createElement("section");
       panel.id="admin-reservations";
@@ -331,7 +353,9 @@
   async function shareCard(id){
     const c=getCard(id);
     if(!c)return;
+
     const url=`${location.origin}${location.pathname}#cartella=${encodeURIComponent(c.id)}`;
+
     try{
       if(navigator.share)await navigator.share({title:`La Smorfia di Nuffle — Cartella #${c.card_number}`,url});
       else{
@@ -345,6 +369,7 @@
 
   $("share-card").onclick=()=>currentCard&&shareCard(currentCard.id);
   $("card-search").oninput=renderCards;
+
   $("player-name").oninput=()=>{
     if(currentCard)$("my-card-subtitle").textContent=$("player-name").value.trim()
       ?`Giocatore: ${$("player-name").value.trim()} · Segna gli eventi quando accadono.`
@@ -359,6 +384,7 @@
     if(!code)return;
     adminCode=code;
     const ok=await adminRequest({action:"check"},true);
+
     if(ok){
       $("admin-login").classList.add("hidden");
       $("admin-tools").classList.remove("hidden");
@@ -382,9 +408,15 @@
   $("generate-form").onsubmit=async e=>{
     e.preventDefault();
     const players=Number($("player-count").value);
-    if(!Number.isInteger(players)||players<1||players>100)return toast("Inserisci da 1 a 100 giocatori.");
+
+    if(!Number.isInteger(players)||players<1||players>100)
+      return toast("Inserisci da 1 a 100 giocatori.");
+
     const epc=eventsPerCard(players);
-    if(!confirm(`Generare ${players} cartelle con ${epc} eventi ciascuna? Le cartelle, le prenotazioni e le spunte attuali saranno sostituite.`))return;
+
+    if(!confirm(`Generare ${players} cartelle con ${epc} eventi ciascuna? Le cartelle, le prenotazioni e le spunte attuali saranno sostituite.`))
+      return;
+
     await adminAction({action:"generate",count:players,players});
   };
 
@@ -398,6 +430,7 @@
       if(!quiet)toast("Accedi nuovamente all'area organizzatore.");
       return false;
     }
+
     try{
       const response=await fetch(`${cfg.SUPABASE_URL}/functions/v1/generate-game`,{
         method:"POST",
@@ -409,9 +442,11 @@
         },
         body:JSON.stringify(payload)
       });
+
       const result=await response.json();
       if(!response.ok)throw new Error(result.error||"Operazione non riuscita");
       return result;
+
     }catch(e){
       console.error(e);
       if(!quiet){
@@ -432,7 +467,10 @@
     $("admin-message").classList.remove("hidden");
 
     let msg="Operazione completata.";
-    if(payload.action==="generate")msg=`Nuova partita: ${result.count} cartelle, ${result.eventsPerCard} eventi per cartella (${result.totalCells} caselle). Ricorrenza esatta; coppie ripetute: ${result.pairCollisions}; massima sovrapposizione tra due cartelle: ${result.maxCardOverlap} eventi.`;
+
+    if(payload.action==="generate")
+      msg=`Nuova partita: ${result.count} cartelle, ${result.eventsPerCard} eventi per cartella (${result.totalCells} caselle). Ricorrenza esatta; coppie ripetute: ${result.pairCollisions}; massima sovrapposizione tra due cartelle: ${result.maxCardOverlap} eventi.`;
+
     if(payload.action==="reset")msg="Tutti gli eventi sono stati azzerati.";
     if(payload.action==="cancel-reservation")msg="Prenotazione annullata.";
 
@@ -451,8 +489,9 @@
   updateFormulaPreview();
   renderAdminStats();
 
-  if(supabase)loadData();
-  else{
+  if(supabase){
+    loadData();
+  }else{
     setNotice("cards-status","Da configurare: inserisci le credenziali del nuovo Supabase in config.js e completa SETUP.md.","error");
     renderCards();
     renderEvents();
