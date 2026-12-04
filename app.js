@@ -8,7 +8,8 @@
   const configured = cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY && !cfg.SUPABASE_URL.includes("INSERISCI-") && !cfg.SUPABASE_ANON_KEY.includes("INSERISCI-");
   const supabase = configured && window.supabase ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, { realtime: { params: { eventsPerSecond: 10 } } }) : null;
 
-  let cards = [], reservations = [], marked = new Set(), currentCard = null, adminCode = "", channel = null;
+ let cards = [], reservations = [], marked = new Set(), currentCard = null, adminCode = "", channel = null;
+let cardsLoaded = false;
   let cardsLoaded = false;
 
   const $ = id => document.getElementById(id);
@@ -50,18 +51,17 @@
 
   // Gestione dei link diretti alle cartelle condivise.
   function route(){
-    const hash=location.hash.slice(1);
-    const [raw]=hash.split("?");
+  const hash=location.hash.slice(1);
+  const [raw]=hash.split("?");
 
-    if(raw.startsWith("cartella=")){
-      if(!cardsLoaded)return;
-      openCard(decodeURIComponent(raw.slice(8)));
-      return;
-    }
-
-    navigate(["home","cartelle","eventi","organizzatore"].includes(raw)?raw:"home");
+  if(raw.startsWith("cartella=")){
+    if(!cardsLoaded)return;
+    openCard(decodeURIComponent(raw.slice(8)));
+    return;
   }
 
+  navigate(["home","cartelle","eventi","organizzatore"].includes(raw)?raw:"home");
+}
   window.addEventListener("hashchange",route);
   document.querySelectorAll('a[href^="#"]').forEach(a=>a.addEventListener("click",()=>setTimeout(route,0)));
   $("menu-toggle").addEventListener("click",()=>$("main-nav").classList.toggle("open"));
@@ -249,8 +249,10 @@
 
       setNotice("cards-status",cards.length?`${cards.length} cartelle disponibili · eventi sincronizzati in tempo reale.`:"Nessuna cartella generata: l'organizzatore deve avviare una partita.","success");
 
-      refreshViews();
-      subscribeRealtime();
+      cardsLoaded = true;
+refreshViews();
+subscribeRealtime();
+route();
 
       // Se è stato aperto un link diretto, lo gestisce dopo il caricamento.
       route();
