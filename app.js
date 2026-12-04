@@ -10,7 +10,7 @@
 
  let cards = [], reservations = [], marked = new Set(), currentCard = null, adminCode = "", channel = null;
 let cardsLoaded = false;
-  let cardsLoaded = false;
+
 
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
