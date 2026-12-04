@@ -20,7 +20,7 @@ let cardsLoaded = false;
   const getCard=id=>cards.find(c=>String(c.id)===String(id));
 
   // Regola ufficiale: mira a 72 caselle complessive, con un minimo inderogabile di 6 e un massimo di 12 eventi per cartella.
-  function eventsPerCard(players){return Math.min(12,Math.max(6,Math.ceil(72/players)));}
+  function eventsPerCard(players){return Math.min(8,Math.max(6,Math.ceil(72/players)));}
 
   function updateFormulaPreview(){
     const n=Number($("player-count")?.value);
